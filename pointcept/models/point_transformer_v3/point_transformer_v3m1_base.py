@@ -19,6 +19,9 @@ try:
 except ImportError:
     flash_attn = None
 
+# F.scaled_dot_product_attention has the scale argument since torch 2.1
+SDPA_AVAILABLE = tuple(int(x) for x in torch.__version__.split(".")[:2]) >= (2, 1)
+
 from pointcept.models.point_prompt_training import PDNorm
 from pointcept.models.builder import MODELS
 from pointcept.models.utils.misc import offset2bincount
@@ -197,14 +200,31 @@ class SerializedAttention(PointModule):
             if self.upcast_attention:
                 q = q.float()
                 k = k.float()
-            attn = (q * self.scale) @ k.transpose(-2, -1)  # (N', H, K, K)
-            if self.enable_rpe:
-                attn = attn + self.rpe(self.get_rel_pos(point, order))
-            if self.upcast_softmax:
-                attn = attn.float()
-            attn = self.softmax(attn)
-            attn = self.attn_drop(attn).to(qkv.dtype)
-            feat = (attn @ v).transpose(1, 2).reshape(-1, C)
+            if self.enable_rpe or not SDPA_AVAILABLE:
+                attn = (q * self.scale) @ k.transpose(-2, -1)  # (N', H, K, K)
+                if self.enable_rpe:
+                    attn = attn + self.rpe(self.get_rel_pos(point, order))
+                if self.upcast_softmax:
+                    attn = attn.float()
+                attn = self.softmax(attn)
+                attn = self.attn_drop(attn).to(qkv.dtype)
+                feat = (attn @ v).transpose(1, 2).reshape(-1, C)
+            else:
+                # the memory-efficient kernel needs head dim % 8 == 0,
+                # zero padding does not change the result
+                v = v.to(q.dtype)
+                head_dim = C // H
+                pad_dim = -head_dim % 8
+                if pad_dim:
+                    q, k, v = (nn.functional.pad(x, (0, pad_dim)) for x in (q, k, v))
+                feat = nn.functional.scaled_dot_product_attention(
+                    q,
+                    k,
+                    v,
+                    dropout_p=self.attn_drop.p if self.training else 0.0,
+                    scale=self.scale,
+                )[..., :head_dim]
+                feat = feat.to(qkv.dtype).transpose(1, 2).reshape(-1, C)
         else:
             if self.flash_dtype is None:
                 self.flash_dtype = (
