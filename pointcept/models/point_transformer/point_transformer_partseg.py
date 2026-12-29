@@ -13,7 +13,7 @@ import einops
 import pointops
 
 from pointcept.models.builder import MODELS
-from .utils import LayerNorm1d
+from .utils import PointwiseMLP
 
 
 class PointTransformerLayer(nn.Module):
@@ -26,17 +26,17 @@ class PointTransformerLayer(nn.Module):
         self.linear_q = nn.Linear(in_planes, mid_planes)
         self.linear_k = nn.Linear(in_planes, mid_planes)
         self.linear_v = nn.Linear(in_planes, out_planes)
-        self.linear_p = nn.Sequential(
+        self.linear_p = PointwiseMLP(
             nn.Linear(3, 3),
-            LayerNorm1d(3),
+            nn.BatchNorm1d(3),
             nn.ReLU(inplace=True),
             nn.Linear(3, out_planes),
         )
-        self.linear_w = nn.Sequential(
-            LayerNorm1d(mid_planes),
+        self.linear_w = PointwiseMLP(
+            nn.BatchNorm1d(mid_planes),
             nn.ReLU(inplace=True),
             nn.Linear(mid_planes, out_planes // share_planes),
-            LayerNorm1d(out_planes // share_planes),
+            nn.BatchNorm1d(out_planes // share_planes),
             nn.ReLU(inplace=True),
             nn.Linear(out_planes // share_planes, out_planes // share_planes),
         )

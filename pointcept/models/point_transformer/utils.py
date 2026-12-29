@@ -1,14 +1,9 @@
 import torch
 import torch.nn as nn
 
-torch.nn.LayerNorm
 
-
-class LayerNorm1d(nn.BatchNorm1d):
-    def forward(self, input: torch.Tensor) -> torch.Tensor:
-        return (
-            super()
-            .forward(input.transpose(1, 2).contiguous())
-            .transpose(1, 2)
-            .contiguous()
-        )
+class PointwiseMLP(nn.Sequential):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # Treat point-neighbor pairs as samples so BatchNorm1d and SyncBatchNorm
+        # both see channels on dimension 1 without changing the module keys.
+        return super().forward(x.flatten(0, 1)).unflatten(0, x.shape[:2])
